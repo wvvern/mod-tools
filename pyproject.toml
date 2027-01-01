@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mod-tools"
-version = "1.0.0"
+version = "1.0.1"
 description = "Shared build, lint, jar validation, headless test harness, and reusable CI workflows for wvvern Minecraft mods."
 requires-python = ">=3.12"
 dependencies = []

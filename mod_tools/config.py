@@ -71,7 +71,8 @@ class ModConfig:
     uses_settings_ui: bool = True
     legacy_uses_mixin: bool = True
     check_versions_table: bool = True
-    check_icon: bool = True
+    require_root_icon: bool = True
+    extra_generated_entries: tuple[str, ...] = ()
     extra_lint_checks: tuple[LintCheck, ...] = ()
     extra_jar_checks: tuple[JarCheck, ...] = ()
     extra_commands: dict[str, CommandHandler] = field(default_factory=dict)

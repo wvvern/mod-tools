@@ -64,7 +64,8 @@ class Subject:
     package_root: str = "dev"
     uses_settings_ui: bool = True
     legacy_uses_mixin: bool = True
-    check_icon: bool = True
+    require_root_icon: bool = True
+    extra_generated_entries: tuple[str, ...] = ()
 
     @property
     def mixin_level(self) -> str:
@@ -113,7 +114,11 @@ def legacy_mixins(subject: Subject) -> Iterator[str]:
 def release_sources(proj: Project, target: Target) -> frozenset[str]:
     adapters = (proj.legacy, target.project_dir) if target.legacy else (proj.modern / "common", proj.modern / target.loader)
     core = proj.root / "core/src"
-    source_sets = (core / "main", core / "release", *(adapter / "src/main" for adapter in adapters))
+    source_sets = (
+        core / "main",
+        core / "release",
+        *(adapter / sub for adapter in adapters for sub in ("src/main", "src/release")),
+    )
     files = {
         "/".join(file.relative_to(folder).parts[1:]) for folder in source_sets if folder.is_dir() for file in folder.rglob("*") if file.is_file()
     }
@@ -127,7 +132,7 @@ def release_sources(proj: Project, target: Target) -> frozenset[str]:
 
 
 def is_expected_generated_entry(subject: Subject, name: str) -> bool:
-    if name in ("META-INF/MANIFEST.MF", "LICENSE", FORGE_METADATA):
+    if name in ("META-INF/MANIFEST.MF", "LICENSE", FORGE_METADATA) or name in subject.extra_generated_entries:
         return True
     if subject.uses_settings_ui and (name.startswith(subject.settings_ui_prefix) or name in (SETTINGS_UI_LANG, SETTINGS_UI_LICENSE)):
         return True
@@ -214,9 +219,9 @@ def expect(file: str, what: str, actual: str | None, wanted: str) -> Iterator[st
 
 
 def icon(subject: Subject, file: str, name: str | None) -> Iterator[str]:
-    if not subject.check_icon:
-        return
-    if name not in subject.jar.names or "/" in name:
+    if not name or name not in subject.jar.names:
+        yield f"{file} icon {name} is missing from jar"
+    elif subject.require_root_icon and "/" in name:
         yield f"{file} icon {name} is not a root-level jar entry"
 
 
@@ -292,7 +297,8 @@ def examine_file(file: Path, proj: Project, config: ModConfig) -> list[str]:
                 package_root=config.package_root,
                 uses_settings_ui=config.uses_settings_ui,
                 legacy_uses_mixin=config.legacy_uses_mixin,
-                check_icon=config.check_icon,
+                require_root_icon=config.require_root_icon,
+                extra_generated_entries=config.extra_generated_entries,
             )
             return examine(subject, config.extra_jar_checks)
         except (KeyError, ValueError) as error:
