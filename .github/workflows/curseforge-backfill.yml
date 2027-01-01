@@ -1,0 +1,83 @@
+name: CurseForge backfill
+
+on:
+  workflow_call:
+    inputs:
+      mod_name:
+        type: string
+        required: true
+      archive_prefix:
+        type: string
+        required: true
+      curseforge_project_id:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      loader:
+        type: string
+        required: false
+        default: ''
+      mc:
+        type: string
+        required: false
+        default: ''
+      skip:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      CURSEFORGE_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    if: inputs.curseforge_project_id != ''
+    runs-on: ubuntu-latest
+    outputs:
+      uploads: ${{ steps.plan.outputs.uploads }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: python3 -m pip install --no-deps --quiet -r tools/requirements.txt
+      - name: Plan uploads
+        id: plan
+        env:
+          TAG: ${{ inputs.tag }}
+          LOADER: ${{ inputs.loader }}
+          MC: ${{ inputs.mc }}
+          SKIP: ${{ inputs.skip }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m tools release-notes "$TAG" > /dev/null
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+            | python3 -m tools backfill-matrix --loader "$LOADER" --mc "$MC" --skip "$SKIP" >> "$GITHUB_OUTPUT"
+
+  curseforge:
+    name: CurseForge ${{ matrix.upload.loader }} ${{ matrix.upload.mc }}
+    needs: [plan]
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        upload: ${{ fromJSON(needs.plan.outputs.uploads) }}
+    uses: ./.github/workflows/curseforge.yml
+    with:
+      mod_name: ${{ inputs.mod_name }}
+      archive_prefix: ${{ inputs.archive_prefix }}
+      curseforge_project_id: ${{ inputs.curseforge_project_id }}
+      tag: ${{ inputs.tag }}
+      loader: ${{ matrix.upload.loader }}
+      mc: ${{ matrix.upload.mc }}
+      loaders: ${{ matrix.upload.modrinth_loaders }}
+      game_versions: ${{ matrix.upload.game_versions }}
+      java: ${{ matrix.upload.java }}
+    secrets:
+      CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}

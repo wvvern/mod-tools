@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Test and lint
+        env:
+          RUFF: ruff==0.17.7
+        run: |
+          python3 -m unittest discover -s tests -t .
+          pipx run "$RUFF" check --config ruff.toml mod_tools tests
+          pipx run "$RUFF" format --check --config ruff.toml mod_tools tests

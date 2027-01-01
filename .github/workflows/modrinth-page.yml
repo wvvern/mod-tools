@@ -1,0 +1,84 @@
+name: Modrinth page
+
+on:
+  workflow_call:
+    inputs:
+      modrinth_project_id:
+        type: string
+        required: true
+      modrinth_gallery:
+        type: boolean
+        required: false
+        default: false
+      pin_readme_images:
+        type: boolean
+        required: false
+        default: false
+      repo_slug:
+        type: string
+        required: false
+        default: ''
+    secrets:
+      MODRINTH_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    if: inputs.modrinth_project_id != ''
+    runs-on: ubuntu-latest
+    env:
+      API: https://api.modrinth.com/v2/project/${{ inputs.modrinth_project_id }}
+      TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      USER_AGENT: ${{ github.repository }} (GitHub Actions)
+      GALLERY: ${{ inputs.modrinth_gallery }}
+      PIN_IMAGES: ${{ inputs.pin_readme_images }}
+      REPO_SLUG: ${{ inputs.repo_slug }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sync description and optional gallery
+        run: |
+          modrinth() { curl -fsS -H "Authorization: $TOKEN" -H "User-Agent: $USER_AGENT" "$@"; }
+          trim() { local s="${1#"${1%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+          if [ "$PIN_IMAGES" = "true" ] && [ -n "$REPO_SLUG" ]; then
+            sed "s#/${REPO_SLUG}/master/#/${REPO_SLUG}/${GITHUB_SHA}/#g" modrinth/DESCRIPTION.md > description.md
+          else
+            cp modrinth/DESCRIPTION.md description.md
+          fi
+          jq -n --rawfile body description.md '{body: $body}' > body.json
+          modrinth -X PATCH "$API" -H "Content-Type: application/json" --data @body.json
+
+          if [ "$GALLERY" != "true" ]; then
+            exit 0
+          fi
+
+          files=()
+          titles=()
+          mapfile -t rows < <(grep -Ev '^[[:space:]]*(#|$)' modrinth/gallery.txt)
+          for row in "${rows[@]}"; do
+            IFS='=' read -r file title <<< "$row"
+            files+=("$(trim "$file")")
+            titles+=("$(trim "$title")")
+          done
+
+          for file in "${files[@]}"; do
+            test -f "modrinth/gallery/$file" || { echo "Missing modrinth/gallery/$file"; exit 1; }
+          done
+
+          gallery_urls="$(modrinth "$API" | jq -r '.gallery[]?.url')"
+          while read -r url; do
+            [ -n "$url" ] || continue
+            modrinth -X DELETE "$API/gallery?url=$(jq -rn --arg u "$url" '$u|@uri')"
+          done <<< "$gallery_urls"
+
+          for n in "${!files[@]}"; do
+            featured=$([ "$n" -eq 0 ] && echo true || echo false)
+            query="ext=png&featured=$featured&ordering=$n&title=$(jq -rn --arg t "${titles[n]}" '$t|@uri')"
+            modrinth -X POST "$API/gallery?$query" -H "Content-Type: image/png" --data-binary "@modrinth/gallery/${files[n]}"
+            echo "Uploaded ${files[n]}"
+          done

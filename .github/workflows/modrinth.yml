@@ -1,0 +1,83 @@
+name: Modrinth upload
+
+on:
+  workflow_call:
+    inputs:
+      mod_name:
+        type: string
+        required: true
+      archive_prefix:
+        type: string
+        required: true
+      modrinth_project_id:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      loader:
+        type: string
+        required: true
+      mc:
+        type: string
+        required: true
+      modrinth_loaders:
+        type: string
+        required: false
+        default: ''
+      game_versions:
+        type: string
+        required: true
+    secrets:
+      MODRINTH_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  modrinth:
+    if: inputs.modrinth_project_id != ''
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      LOADER: ${{ inputs.loader }}
+      MC: ${{ inputs.mc }}
+      ARCHIVE: ${{ inputs.archive_prefix }}
+      MODRINTH_LOADERS: ${{ inputs.modrinth_loaders || inputs.loader }}
+      GAME_VERSIONS: ${{ inputs.game_versions }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: python3 -m pip install --no-deps --quiet -r tools/requirements.txt
+      - name: Download release jar
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "${ARCHIVE}-${LOADER}-*+${MC}.jar" --dir dist
+      - name: Prepare metadata
+        id: meta
+        run: |
+          display_tag="${TAG%%+mc*}"
+          {
+            echo "display_tag=$display_tag"
+            echo "loaders<<EOF_META"
+            awk '{for(i=1;i<=NF;i++) print $i}' <<< "$MODRINTH_LOADERS"
+            echo "EOF_META"
+            echo "versions<<EOF_META"
+            awk '{for(i=1;i<=NF;i++) print $i}' <<< "$GAME_VERSIONS"
+            echo "EOF_META"
+            echo "notes<<EOF_META"
+            python3 -m tools release-notes "$TAG"
+            echo "EOF_META"
+          } >> "$GITHUB_OUTPUT"
+      - uses: Kir-Antipov/mc-publish@c23376546a97f5ba7984e94445da359459b14419 # v3.3.2
+        with:
+          modrinth-id: ${{ inputs.modrinth_project_id }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          files: dist/*.jar
+          name: ${{ inputs.mod_name }} ${{ steps.meta.outputs.display_tag }} for ${{ inputs.loader }} ${{ inputs.mc }}
+          version: ${{ steps.meta.outputs.display_tag }}+${{ inputs.loader }}-${{ inputs.mc }}
+          loaders: ${{ steps.meta.outputs.loaders }}
+          game-versions: ${{ steps.meta.outputs.versions }}
+          changelog: ${{ steps.meta.outputs.notes }}
